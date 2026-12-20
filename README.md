@@ -1,53 +1,51 @@
 # ВышМаркет — асинхронная система заказов и оплат (ДЗ №4 по КПО)
 
-Микросервисный маркетплейс с асинхронным запуском оплаты заказа через RabbitMQ, двумя независимыми базами PostgreSQL, идемпотентным списанием (`effectively exactly-once` поверх доставки `at-least-once`) и конкурентной работой со счётом через `Compare-And-Swap`.
+Учебный микросервисный маркетплейс с асинхронной оплатой заказов через RabbitMQ, двумя отдельными базами PostgreSQL, защитой от двойного списания (`effectively exactly-once` поверх доставки `at-least-once`) и конкурентным изменением баланса через `Compare-And-Swap`.
 
-Остатки на складе, корзина и аутентификация по условию ТЗ в этом релизе не моделируются — фокус сделан на жизненном цикле заказа (`NEW` → `FINISHED` / `CANCELLED`), работе со счётом и предсказуемом поведении системы при дублях сообщений, параллельных запросах и временных сбоях компонентов.
+Остатки на складе, корзина и аутентификация по условию ТЗ не моделируются — основной фокус сделан на жизненном цикле заказа (`NEW` -> `FINISHED` / `CANCELLED`), работе со счётом и поведении системы при дублях сообщений, параллельных запросах и временных сбоях сервисов.
 
 ---
 
 ## 1. Быстрый запуск
 
-Для запуска проекта необходим Docker с поддержкой Docker Compose. Из корневого каталога репозитория выполните:
+Для запуска нужен Docker с поддержкой Docker Compose. Из корня репозитория выполните:
 
 ```bash
 docker compose up
 ```
 
-При первом запуске Docker автоматически соберёт образы микросервисов, запустит PostgreSQL и RabbitMQ. Схемы таблиц БД (`OrdersSchemaInitializer`, `PaymentsSchemaInitializer`) и топология брокера (`RabbitMqTopology`) создаются автоматически при старте приложений.
+При первом запуске Docker сам соберёт образы трёх сервисов и поднимет PostgreSQL и RabbitMQ. Таблицы БД (`OrdersSchemaInitializer`, `PaymentsSchemaInitializer`) и очереди брокера (`RabbitMqTopology`) создаются автоматически при старте.
 
-Дополнительные команды:
+Полезные команды:
 
 ```bash
-docker compose up -d --build   # пересборка и запуск в фоновом режиме
-docker compose ps              # проверка состояния всех 6 контейнеров
-docker compose down            # остановка контейнеров с сохранением данных в томах
-docker compose down -v         # остановка и полная очистка томов БД и RabbitMQ
+docker compose up -d --build   # пересобрать образы и запустить в фоне
+docker compose ps              # проверить статус всех 6 контейнеров
+docker compose down            # остановить контейнеры, сохранив тома
+docker compose down -v         # остановить и полностью очистить БД и очереди
 ```
 
-### Доступные сервисы и адреса
+### Адреса сервисов
 
-Все опубликованные порты привязаны к `127.0.0.1`:
+Внутренние сервисы (`orders-service`, `payments-service`) и обе базы PostgreSQL доступны только внутри сети `vyshmarket-net`; наружу на `127.0.0.1` опубликованы только API Gateway (`:8080`) и RabbitMQ Management UI (`:15672`):
 
 | Сервис | Адрес |
-|---|---|
+| --- | --- |
 | API Gateway | `http://localhost:8080` |
 | Swagger API Gateway | `http://localhost:8080/swagger` |
-| Swagger Orders Service | `http://localhost:8081/swagger` |
-| Swagger Payments Service | `http://localhost:8082/swagger` |
-| RabbitMQ Management UI | `http://localhost:15672` |
 | Health Gateway (readiness) | `http://localhost:8080/health` |
 | Liveness Gateway | `http://localhost:8080/health/live` |
+| RabbitMQ Management UI | `http://localhost:15672` |
 
-Учётные данные RabbitMQ для локального Docker-окружения (заданы явно в `docker-compose.yml`, так как стандартный пользователь `guest` в RabbitMQ разрешён только с `localhost` и блокирует межконтейнерные подключения):
-- Логин: `vyshmarket`
-- Пароль: `vyshmarket_pass`
+Вход в RabbitMQ Management UI (учётные данные заданы явно в `docker-compose.yml`, так как стандартный `guest` работает только с `localhost` и блокирует подключения между контейнерами):
+- логин: `vyshmarket`
+- пароль: `vyshmarket_pass`
 
 Для стабильного хранения данных в томе `rabbitmq_data` при пересоздании контейнера у брокера зафиксированы `hostname: rabbitmq` и `RABBITMQ_NODENAME: rabbit@rabbitmq`.
 
 ### Локальная сборка и юнит-тесты (без Docker)
 
-В `Directory.Build.props` указан `net8.0` с `<RollForward>Major</RollForward>`, поэтому решение собирается на .NET 8, .NET 9 и .NET 10 SDK:
+В `Directory.Build.props` указан `net8.0` с `<RollForward>Major</RollForward>`, поэтому проект собирается на .NET 8, .NET 9 и .NET 10 SDK:
 
 ```bash
 dotnet build -c Release
@@ -56,38 +54,51 @@ dotnet test -c Release --no-build
 
 ---
 
-## 2. Архитектура
+## 2. Архитектура и разделение ответственности
 
-```mermaid
-flowchart LR
-    C[Клиент / Postman] --> G[API Gateway :8080]
-    G -->|HTTP| O[Orders Service :8081]
-    G -->|HTTP| P[Payments Service :8082]
-    O --> OD[(Orders PostgreSQL)]
-    P --> PD[(Payments PostgreSQL)]
-    O -->|OrderPaymentRequested| R[RabbitMQ :5672]
-    R -->|Запрос оплаты| P
-    P -->|PaymentResult| R
-    R -->|Результат оплаты| O
+Система состоит из трёх сервисов (отдельные процессы и Docker-контейнеры), общей библиотеки контрактов, двух баз PostgreSQL и брокера RabbitMQ:
+
+```text
+src/
+  VyshMarket.Shared            DTO запросов/ответов, MoneyLimits под NUMERIC(18,2), контракты событий, QueueNames и ServiceErrorResponse (0 NuGet-пакетов)
+  VyshMarket.ApiGateway        единая точка входа (порт 8080), чистый routing через DownstreamProxy, Swagger и /health
+  VyshMarket.OrdersService     микросервис заказов (внутренний порт 8081): orders_db, Transactional Outbox и приём результатов оплаты
+  VyshMarket.PaymentsService   микросервис оплат (внутренний порт 8082): payments_db, счета, CAS, Transactional Inbox и Outbox
+tests/
+  VyshMarket.Tests             44 xUnit-теста на потокобезопасных in-memory двойниках (без Docker)
+postman/
+  VyshMarket.postman_collection.json   коллекция из 32 запросов для Postman
 ```
 
-- **API Gateway** выполняет чистую маршрутизацию HTTP-запросов (`DownstreamProxy`: пробрасывает статус, тело, `Location` и `Retry-After`), отдаёт общий Swagger и агрегированный `/health`, не содержит бизнес-логики и не ходит в БД или брокер.
-- **Orders Service** отвечает за создание заказов, хранение их состояния (`orders_db`), отправку задач на оплату через Outbox и идемпотентную обработку результатов оплаты.
-- **Payments Service** отвечает за счета пользователей, журнал операций (`payments_db`), пополнение баланса через CAS и асинхронное проведение платежей через Inbox + Outbox.
-- Каждый микросервис использует собственную базу данных PostgreSQL и свой Docker-том. Прямой доступ одного сервиса к базе данных другого отсутствует.
-- Взаимодействие `Orders Service` и `Payments Service` при оплате заказа выполняется асинхронно через RabbitMQ.
+Схема взаимодействия сервисов:
 
-### Состав решения (`VyshMarket.sln`)
+```text
+                        ┌───────────────────────────────┐
+  Клиент (Swagger /     │      VyshMarket.ApiGateway    │
+  Postman) ────────────►│          (порт 8080)          │
+                        └───────┬───────────────┬───────┘
+                                │ HTTP          │ HTTP
+                                ▼               ▼
+                       ┌────────────────┐  ┌──────────────────┐
+                       │ Orders Service │  │ Payments Service │
+                       │     (8081)     │  │      (8082)      │
+                       └───┬────────┬───┘  └───┬──────────┬───┘
+                           │        ▲          ▲          │
+                           ▼        │          │          ▼
+                      [orders_db]   ▼          ▼    [payments_db]
+                             ┌────────────────────────┐
+                             │    RabbitMQ (:5672)    │
+                             │ orders.payment-req     │
+                             │ payments.result (+DLQ) │
+                             └────────────────────────┘
+```
 
-| Проект | Назначение и границы |
-|---|---|
-| **`src/VyshMarket.Shared`** | Контракты DTO (`OrderContracts`, `PaymentContracts`), общие ограничения `MoneyLimits` под `NUMERIC(18, 2)`, контракты сообщений (`OrderPaymentRequestedMessage`, `PaymentResultMessage`), имена очередей (`QueueNames`), порт `IMessagePublisher` и `ServiceErrorResponse`. Ноль внешних пакетов. |
-| **`src/VyshMarket.ApiGateway`** | Прозрачный HTTP-прокси `DownstreamProxy`, Swagger UI и `/health`. При недоступности сервиса отдаёт `503 Service Unavailable` с полем `service`. |
-| **`src/VyshMarket.OrdersService`** | Заказы (`Order`, `OrderCommandService`, `PostgresOrderStore`), `OrderOutboxPublisherWorker` и `PaymentResultConsumerWorker`. |
-| **`src/VyshMarket.PaymentsService`** | Счета, журнал операций и CAS (`Account`, `PaymentCommandProcessor`, `CasRetryHelper`, `PostgresPaymentStore`), три фоновых воркера (`OrderPaymentConsumerWorker`, `PaymentInboxProcessorWorker`, `PaymentOutboxPublisherWorker`). |
-| **`tests/VyshMarket.Tests`** | 44 xUnit тест-кейса на потокобезопасных in-memory двойниках хранилищ (без зависимости от Docker). |
+- **API Gateway** — единственная внешняя HTTP-точка входа. Принимает клиентские запросы, проксирует их в нужный сервис через `DownstreamProxy` (с сохранением статуса, тела и заголовков `Location` / `Retry-After`) и при недоступности сервиса отдаёт структурированный `503 Service Unavailable`. В БД и RabbitMQ он не ходит.
+- **Orders Service** отвечает за создание заказов, выдачу списка/статуса заказов, публикацию задач на оплату через Outbox и обновление статуса заказа по результату оплаты.
+- **Payments Service** отвечает за открытие счёта (не более одного на `user_id`), пополнение через CAS, просмотр баланса/истории и асинхронное списание за заказы.
+- У каждого бизнес-сервиса своя база PostgreSQL и свой Docker-том — прямого доступа одного сервиса к чужой БД нет.
 
-### Схема данных в PostgreSQL
+### Схема таблиц в PostgreSQL
 
 **База `orders_db` (`OrdersSchemaInitializer`):**
 - `orders` — `id (PK)`, `user_id`, `amount NUMERIC(18,2) CHECK (amount > 0)`, `description`, `status CHECK ('NEW', 'FINISHED', 'CANCELLED')`, `failure_reason`, `created_at_utc`, `updated_at_utc`; индекс `(user_id, created_at_utc DESC)`.
@@ -95,7 +106,7 @@ flowchart LR
 
 **База `payments_db` (`PaymentsSchemaInitializer`):**
 - `accounts` — `user_id (PK)`, `balance NUMERIC(18,2) CHECK (balance >= 0)`, `version BIGINT`, `created_at_utc`, `updated_at_utc`. Первичный ключ `user_id` гарантирует не более одного счёта на пользователя.
-- `account_transactions` — журнал операций (`TOP_UP` / `DEBIT`, `amount`, `balance_after`, `order_id`). Частичный уникальный индекс `ux_account_transactions_order_id ON (order_id) WHERE order_id IS NOT NULL` запрещает дважды списать один заказ.
+- `account_transactions` — журнал операций (`TOP_UP` / `DEBIT`, `amount`, `balance_after`, `order_id`). Частичный уникальный индекс `ux_account_transactions_order_id ON (order_id) WHERE order_id IS NOT NULL` не даёт дважды списать один заказ.
 - `payment_operations` — `order_id (PK)`, `user_id`, `amount`, `succeeded`, `failure_reason`. Фиксирует итог обработки заказа (как успешный, так и отказ).
 - `inbox_messages` — `message_id (PK)`, `order_id`, `payload`, `status CHECK ('PENDING', 'PROCESSED')`, `received_at_utc`, `processed_at_utc`, `locked_until_utc`, `attempts`, `last_error`.
 - `outbox_messages` — таблица исходящих событий `PaymentResultMessage`.
@@ -104,102 +115,70 @@ flowchart LR
 
 ## 3. Основной сценарий работы
 
-```mermaid
-sequenceDiagram
-    participant C as Клиент
-    participant G as API Gateway
-    participant O as Orders Service
-    participant OD as Orders DB
-    participant R as RabbitMQ
-    participant P as Payments Service
-    participant PD as Payments DB
+Сквозной путь от создания заказа до его финального статуса выглядит так:
 
-    C->>G: POST /api/orders
-    G->>O: Создание заказа
-    O->>OD: BEGIN
-    O->>OD: INSERT Order (NEW)
-    O->>OD: INSERT Outbox
-    O->>OD: COMMIT
-    O-->>G: 202 Accepted + Location
-    G-->>C: NEW + orderId
-
-    O->>R: OrderPaymentRequested (mandatory=true)
-    R-->>O: Publisher Confirm
-    R->>P: Доставка команды
-    P->>PD: INSERT Inbox (ON CONFLICT DO NOTHING)
-    P-->>R: Manual ACK
-
-    P->>PD: BEGIN
-    P->>PD: Проверка payment_operations
-    P->>PD: Проверка счёта и баланса
-    alt Оплата успешна
-        P->>PD: CAS-списание и DEBIT
-    else Оплата отклонена
-        P->>PD: Фиксация причины отказа
-    end
-    P->>PD: INSERT payment_operations + Outbox
-    P->>PD: UPDATE Inbox = PROCESSED
-    P->>PD: COMMIT
-
-    P->>R: PaymentResult (mandatory=true)
-    R-->>P: Publisher Confirm
-    R->>O: Результат оплаты
-    O->>OD: UPDATE orders WHERE id=@id AND user_id=@u AND status='NEW'
-    O-->>R: Manual ACK (или NACK -> DLQ при противоречии)
-
-    C->>G: GET /api/orders/{id}?userId=...
-    G->>O: Получение статуса
-    O-->>G: FINISHED / CANCELLED
-    G-->>C: Итоговый статус
+```text
+Клиент ──POST /api/orders──► API Gateway ──► Orders Service (orders_db: Order NEW + Outbox)
+                                                    │
+                                          [orders.payment-requested]
+                                                    ▼
+                                             Payments Service (payments_db: Inbox -> CAS -> Outbox)
+                                                    │
+                                             [payments.result]
+                                                    ▼
+                                             Orders Service (NEW -> FINISHED / CANCELLED)
 ```
 
-*(Показана логическая последовательность; фоновая публикация и обработка выполняются асинхронно параллельно с отправкой HTTP-ответа `202 Accepted`.)*
+По шагам:
+
+1. **Создание заказа (`OrdersService`).** Клиент отправляет `POST /api/orders` через API Gateway. Сервис проверяет входные поля и сумму (`MoneyLimits`), в **одной SQL-транзакции** сохраняет заказ со статусом `NEW` и кладёт задачу на оплату в `outbox_messages`, после чего сразу возвращает `202 Accepted` с заголовком `Location` — клиент не ждёт окончания оплаты.
+2. **Отправка задачи в очередь (`OrdersService`).** Фоновый `OrderOutboxPublisherWorker` забирает неотправленные записи из `outbox_messages`, публикует их в RabbitMQ (`orders.payment-requested`) с флагом `mandatory: true` и ждёт подтверждения брокера (`WaitForConfirmsOrDie`). Только после этого запись помечается как отправленная.
+3. **Приём задачи (`PaymentsService`).** `OrderPaymentConsumerWorker` вычитывает сообщение из очереди, проверяет его формат (битые сообщения сразу уходят в `*.dlq`) и записывает в `inbox_messages` через `INSERT ... ON CONFLICT (message_id) DO NOTHING`. Подтверждение `BasicAck` отправляется брокеру только после записи в PostgreSQL.
+4. **Списание и запись результата (`PaymentsService`).** Фоновый `PaymentInboxProcessorWorker` берёт запись из `inbox_messages` и в **одной SQL-транзакции** проверяет `payment_operations` по `order_id`, пытается списать деньги через CAS по полю `version` (либо фиксирует отказ `ACCOUNT_NOT_FOUND` / `INSUFFICIENT_FUNDS`), записывает итог в `payment_operations` и `outbox_messages` и переводит Inbox-запись в `PROCESSED`.
+5. **Отправка результата оплаты (`PaymentsService`).** `PaymentOutboxPublisherWorker` публикует событие из `outbox_messages` в очередь `payments.result` с подтверждением брокера и помечает запись отправленной.
+6. **Обновление статуса заказа (`OrdersService`).** `PaymentResultConsumerWorker` получает результат из `payments.result`, валидирует его и обновляет заказ в `orders_db` условным запросом (`WHERE id = @orderId AND user_id = @userId AND status = 'NEW'`) — статус меняется на `FINISHED` или `CANCELLED`. Клиент видит итоговый статус через `GET /api/orders/{id}?userId=...`.
 
 ---
 
 ## 4. API
 
-Все маршруты доступны через API Gateway (`http://localhost:8080`) и документированы в Swagger UI с XML-комментариями:
+Все маршруты доступны через API Gateway (`http://localhost:8080`) и описаны в Swagger UI:
 
-| Метод и маршрут | Сервис | Коды ответа и описание |
-|---|---|---|
-| `POST /api/payments/accounts` | Payments | Открыть счёт (`{ "userId": "..." }`) → `201 + Location`, `400`, `409`, `503` |
-| `POST /api/payments/accounts/{userId}/top-up` | Payments | Пополнить счёт (`{ "amount": 300.00 }`) через CAS → `200`, `400`, `404`, `503` (`ACCOUNT_BUSY` + `Retry-After`) |
-| `GET /api/payments/accounts/{userId}/balance` | Payments | Текущий баланс и `version` счёта → `200`, `400`, `404`, `503` |
-| `GET /api/payments/accounts/{userId}/transactions` | Payments | Журнал операций (`TOP_UP` и `DEBIT`) → `200`, `400`, `404`, `503` |
-| `POST /api/orders` | Orders | Создать заказ (`{ "userId", "amount", "description" }`) → `202 + Location` (`NEW`), `400`, `503` |
-| `GET /api/orders?userId={userId}` | Orders | Список заказов пользователя (`userId` обязателен) → `200`, `400`, `503` |
-| `GET /api/orders/{orderId}?userId={userId}` | Orders | Статус конкретного заказа (`userId` обязателен) → `200`, `400`, `404`, `503` |
-| `GET /health`, `GET /health/live` | Gateway | Readiness (проверка сервисов и их БД) и Liveness (`200` / `503`) |
+| Метод и маршрут | Сервис | Коды ответа и назначение |
+| --- | --- | --- |
+| `POST /api/payments/accounts` | Payments | Открыть счёт (`{ "userId": "..." }`) — `201 + Location`, `400`, `409`, `503` |
+| `POST /api/payments/accounts/{userId}/top-up` | Payments | Пополнить счёт (`{ "amount": 300.00 }`) через CAS — `200`, `400`, `404`, `503` (`ACCOUNT_BUSY` + `Retry-After`) |
+| `GET /api/payments/accounts/{userId}/balance` | Payments | Текущий баланс и `version` счёта — `200`, `400`, `404`, `503` |
+| `GET /api/payments/accounts/{userId}/transactions` | Payments | Журнал операций (`TOP_UP` и `DEBIT`) — `200`, `400`, `404`, `503` |
+| `POST /api/orders` | Orders | Создать заказ (`{ "userId", "amount", "description" }`) — `202 + Location` (`NEW`), `400`, `503` |
+| `GET /api/orders?userId={userId}` | Orders | Список заказов пользователя (`userId` обязателен) — `200`, `400`, `503` |
+| `GET /api/orders/{orderId}?userId={userId}` | Orders | Статус конкретного заказа (`userId` обязателен) — `200`, `400`, `404`, `503` |
+| `GET /health`, `GET /health/live` | Gateway | Readiness (проверка сервисов и их БД) и Liveness — `200` / `503` |
 
 ---
 
 ## 5. Обеспечение надёжности и согласованности
 
 ### Transactional Outbox
-При создании заказа `OrdersService` в рамках одной локальной SQL-транзакции сохраняет заказ со статусом `NEW` и сообщение `OrderPaymentRequestedMessage` в таблицу `outbox_messages`. Если транзакция откатывается, не сохраняется ни заказ, ни сообщение. Если транзакция зафиксирована, задача на оплату уже находится в долговременном хранилище независимо от текущей доступности RabbitMQ.
+При создании заказа `OrdersService` в одной локальной транзакции PostgreSQL сохраняет сам заказ (`NEW`) и сообщение `OrderPaymentRequestedMessage` в `outbox_messages`. Если транзакция откатывается, не сохраняется ни то, ни другое. Если фиксируется — задача на оплату уже лежит в БД даже при временно недоступном RabbitMQ.
 
-Фоновый воркер (`OrderOutboxPublisherWorker`) выбирает неопубликованные записи, публикует их в RabbitMQ с `Persistent = true`, `mandatory: true`, обработчиком `BasicReturn` и `WaitForConfirmsOrDie(5s)` и проставляет `published_at_utc` только после подтверждения брокера и отсутствия возврата из-за немаршрутизируемого ключа. При сбое соединение сбрасывается (`ResetConnection`), а запись остаётся в Outbox и повторяется с экспоненциальной задержкой до 30 секунд. Аналогичный механизм используется в `PaymentsService` (`PaymentOutboxPublisherWorker`) для публикации результата оплаты.
+Фоновый воркер (`OrderOutboxPublisherWorker`) публикует записи с `Persistent = true`, `mandatory: true`, обработчиком `BasicReturn` (защита от немаршрутизируемых сообщений) и `WaitForConfirmsOrDie(5s)`, и помечает запись отправленной только после подтверждения брокера. При ошибке соединение сбрасывается (`ResetConnection`), а задача остаётся в Outbox и повторяется с экспоненциальной задержкой до 30 с. Тот же механизм работает в `PaymentOutboxPublisherWorker`.
 
 ### Transactional Inbox
-`PaymentsService` (`OrderPaymentConsumerWorker`) валидирует входящую команду (`TryParseValidCommand`; битые сообщения сразу отправляются в `orders.payment-requested.dlq`) и сохраняет её в `inbox_messages` через `INSERT ... ON CONFLICT (message_id) DO NOTHING`. Подтверждение RabbitMQ (`BasicAck`) отправляется только после успешного сохранения в PostgreSQL или обнаружения ранее сохранённого дубликата. После этого ответственность за обработку переходит от брокера к базе `payments_db`.
-
-Фоновый `PaymentInboxProcessorWorker` выполняет бизнес-операцию в локальной транзакции: проверка `inbox_messages` под `FOR UPDATE`, проверка `payment_operations` по `order_id`, CAS-списание и запись `DEBIT` (или фиксация отказа), сохранение итога в `payment_operations`, вставка `PaymentResultMessage` в `outbox_messages` и перевод Inbox-записи в `PROCESSED`. При откате транзакции бизнес-данные не меняются, а запись остаётся доступной для повторной обработки.
+`OrderPaymentConsumerWorker` проверяет формат входящей команды (`TryParseValidCommand`; некорректные сообщения сразу уходят в `orders.payment-requested.dlq`) и записывает её в `inbox_messages` с `ON CONFLICT (message_id) DO NOTHING`. `BasicAck` отправляется брокеру только после сохранения в БД или обнаружения дубликата. После этого ответственность за обработку переходит от брокера к `payments_db`, а `PaymentInboxProcessorWorker` проводит списание, фиксацию в `payment_operations`, запись в Outbox и перевод Inbox в `PROCESSED` в одной транзакции.
 
 ### Идемпотентность и effectively exactly-once
-RabbitMQ используется с семантикой доставки **`at-least-once`**. Одно и то же сообщение может быть доставлено повторно, например при потере подтверждения или аварийном завершении процесса. Система не предполагает, что брокер обеспечивает доставку `exactly-once`.
+RabbitMQ работает с семантикой доставки **`at-least-once`** — при потере подтверждения или рестарте процесса одно сообщение может прийти повторно. Система не рассчитывает на `exactly-once` от брокера, а обеспечивает **`effectively exactly-once`** на уровне списания за счёт нескольких барьеров:
+1. `inbox_messages.message_id` (`PRIMARY KEY` + `ON CONFLICT DO NOTHING`) — отбрасывает дубль того же сообщения.
+2. `payment_operations.order_id` (`PRIMARY KEY`) — не даёт повторно обработать заказ даже при новом `message_id`.
+3. Частичный уникальный индекс `ux_account_transactions_order_id` по `order_id` — запрещает две записи `DEBIT` на один заказ.
+4. Одна SQL-транзакция для списания, `payment_operations`, Outbox и статуса `PROCESSED`.
+5. Условный `UPDATE` заказа в `OrdersService` строго из статуса `NEW` и с проверкой `user_id` (точный дубль подтверждается `BasicAck`, а противоречащий результат или чужой `user_id` уходит в `payments.result.dlq`).
 
-Вместо этого на уровне бизнес-операции реализуется **`effectively exactly-once`**: для одного заказа успешное списание фиксируется не более одного раза. Защита обеспечивается комплексом механизмов:
-1. Уникальным `message_id` в `inbox_messages` (`PRIMARY KEY` + `ON CONFLICT DO NOTHING`).
-2. Первичным ключом `order_id` в таблице `payment_operations`.
-3. Частичным уникальным индексом `ux_account_transactions_order_id` по `order_id` в журнале списаний.
-4. Атомарным сохранением списания, `payment_operations`, `outbox_messages` и статуса Inbox в одной SQL-транзакции.
-5. Идемпотентным обновлением заказа в `OrdersService` строго из статуса `NEW` с проверкой `user_id` (дубликат подтверждается `BasicAck`, а противоречащий результат или чужой `user_id` отправляется в `payments.result.dlq`).
-
-Результат неуспешной оплаты также фиксируется в `payment_operations`, поэтому повторная доставка события уже отклонённого заказа не приведёт к внезапному списанию после последующего пополнения счёта.
+Результат отказа тоже сохраняется в `payment_operations`, поэтому повторная доставка события уже отклонённого заказа не спишет деньги внезапно, даже если пользователь позже пополнит счёт.
 
 ### Конкурентное изменение баланса (CAS)
-Для защиты баланса от потерянных обновлений применяется оптимистическая блокировка Compare-And-Swap (`IsolationLevel.ReadCommitted` + колонка `version`). Перед изменением баланса считываются `(balance, version)`, а обновление выполняется только при совпадении версии и достаточном балансе:
+Для защиты баланса от потерянных обновлений используется Compare-And-Swap (`IsolationLevel.ReadCommitted` + поле `version`). Сначала читаются `(balance, version)`, затем выполняется условное обновление:
 
 ```sql
 UPDATE accounts
@@ -211,15 +190,15 @@ WHERE user_id = @userId
   AND balance >= @amount;
 ```
 
-Если `UPDATE` обновил `0` строк из-за параллельной операции, транзакция откатывается и `CasRetryHelper` (до 25 попыток с коротким случайным джиттером) перечитывает актуальное состояние. Ограничение `CHECK (balance >= 0)` в PostgreSQL дополнительно запрещает отрицательный баланс, а `MoneyLimits` исключает переполнение `NUMERIC(18, 2)`. Если все 25 попыток исчерпаны при синхронном пополнении, `CasRetryLimitExceededException` преобразуется в HTTP `503` (`ACCOUNT_BUSY` + `Retry-After: 1`); при фоновой оплате из Inbox заказ не отменяется, а задача повторяется позже с backoff.
+Если параллельный запрос успел изменить счёт, `UPDATE` возвращает `0` строк, транзакция откатывается и `CasRetryHelper` (до 25 попыток с коротким случайным джиттером) перечитывает актуальное состояние. Ограничение `CHECK (balance >= 0)` в БД запрещает отрицательный баланс, а `MoneyLimits` не допускает переполнения `NUMERIC(18, 2)`. Если все 25 попыток исчерпаны при синхронном пополнении, `CasRetryLimitExceededException` отдаёт HTTP `503` (`ACCOUNT_BUSY` + `Retry-After: 1`); при фоновой оплате из Inbox заказ не отменяется, а задача повторяется с backoff.
 
-### Обработка фоновых задач (`FOR UPDATE SKIP LOCKED` + аренда)
-Захват задач из Outbox/Inbox выполняется короткой транзакцией с `FOR UPDATE SKIP LOCKED` и временной арендой `locked_until_utc = NOW() + 30s`, чтобы сетевое взаимодействие с RabbitMQ выполнялось вне транзакции БД. В Outbox-воркерах размер пачки ограничен `5` сообщениями (при таймауте подтверждения `5s` на сообщение вся пачка укладывается в `25s < 30s`). Тем не менее истечение аренды при зависании процесса теоретически может привести к повторной обработке — корректность при этом гарантируют перечисленные выше механизмы идемпотентности.
+### Захват фоновых задач (`FOR UPDATE SKIP LOCKED` + аренда)
+Задачи из Outbox и Inbox выбираются короткой транзакцией с `FOR UPDATE SKIP LOCKED` и временной арендой `locked_until_utc = NOW() + 30s`, чтобы сетевая отправка в RabbitMQ шла вне транзакции БД. В Outbox-воркерах размер пачки ограничен `5` сообщениями (при таймауте подтверждения `5s` на сообщение это укладывается в `25s < 30s`). Если процесс всё же зависнет дольше срока аренды, запись может быть взята повторно — итоговую корректность в этом случае гарантируют механизмы идемпотентности.
 
-### Матрица отказоустойчивости
+### Поведение при сбоях
 
 | Сбой | Поведение системы | Механизм |
-|---|---|---|
+| --- | --- | --- |
 | Ошибка записи заказа | Заказ и Outbox-сообщение не сохраняются | Локальная SQL-транзакция |
 | RabbitMQ недоступен | Заказ сохраняется (`202 NEW`), задача ждёт в Outbox | Transactional Outbox + retry |
 | Нет маршрута (binding) в RabbitMQ | Публикация считается неуспешной, запись остаётся в Outbox | `mandatory: true` + `BasicReturn` |
@@ -230,8 +209,8 @@ WHERE user_id = @userId
 | Сбой во время списания | Незавершённая транзакция откатывается | PostgreSQL ACID |
 | Сбой после списания до отправки результата | Результат зафиксирован в `payments_db.outbox_messages` | Transactional Outbox |
 | Повтор команды оплаты (тот же или новый `MessageId`) | Повторного списания нет | `inbox_messages` + `payment_operations` + `UNIQUE(order_id)` |
-| Повтор результата оплаты | Статус заказа повторно не изменяется, уходит `ACK` | Условный `UPDATE WHERE status='NEW' AND user_id=@u` |
-| Противоречивый результат или чужой `user_id` | Статус не меняется, событие изолируется в DLQ | `ProcessResultAsync` + `BasicNack(requeue: false)` |
+| Повтор результата оплаты | Статус заказа не меняется, отправляется `ACK` | `UPDATE WHERE status='NEW' AND user_id=@u` |
+| Противоречивый результат или чужой `user_id` | Статус не меняется, событие уходит в DLQ | `ProcessResultAsync` + `BasicNack(requeue: false)` |
 | Конкурентное пополнение | Потерянных обновлений нет | CAS по `version` + retry |
 | Конкурентное списание | Баланс не уходит в минус | CAS + `balance >= @amount` + `CHECK (balance >= 0)` |
 | Повреждённый / неполный JSON | Не зацикливает воркер, уходит в `*.dlq` | `TryParseValidCommand` / `TryParseValidResult` + `JsonRequired` |
@@ -242,19 +221,19 @@ WHERE user_id = @userId
 ## 6. Проверка и тестирование
 
 ### Автоматические юнит-тесты (`tests/VyshMarket.Tests`)
-Запуск `dotnet test` прогоняет 4 тестовых класса — **44 тест-кейса xUnit**:
-- **`OrderFlowTests` (20 кейсов):** атомарность `Order + Outbox`, валидация некорректных полей и переполнения `NUMERIC(18, 2)`, публикация Outbox и ретраи при сбое брокера, отклонение `PaymentResultMessage` без поля `Succeeded` и с противоречивыми причинами отказа, проверка `user_id` заказа, запрет перехода `CANCELLED → FINISHED` и различение дубликатов (`ACK`) от противоречий (`DLQ`).
-- **`PaymentProcessorTests` (16 кейсов):** запрет второго счёта, пополнение несуществующего счёта, лимит суммы и переполнение баланса, 6 кейсов poison-pill до Inbox, ветки `ACCOUNT_NOT_FOUND` и `INSUFFICIENT_FUNDS` (с проверкой Outbox и отсутствия `DEBIT`), дубликаты по `MessageId` и `OrderId`, **20 параллельных дублей одного `OrderId`**, а также повтор отклонённого заказа после пополнения счёта.
-- **`CasConcurrencyTests` (4 кейса):** ретрай после `CasConflict`, выброс `CasRetryLimitExceededException` при исчерпании лимита, 30 параллельных пополнений и гонка из 10 списаний + 3 пополнений с `Task.Yield()`.
-- **`GatewayRoutingTests` (4 кейса):** сохранение статуса/JSON, проброс `Location` (`202 Accepted`), проброс `Retry-After` (`503`), структурированный `503` при недоступном downstream.
+`dotnet test` запускает 4 тестовых класса — **44 тест-кейса xUnit**:
+- **`OrderFlowTests` (20 кейсов):** атомарность `Order + Outbox`, валидация полей и лимита `NUMERIC(18, 2)`, публикация Outbox и ретраи при отказе брокера, отклонение `PaymentResultMessage` без поля `Succeeded` и с противоречивыми причинами, проверка `user_id`, запрет перехода `CANCELLED -> FINISHED`, различение дублей (`ACK`) и противоречий (`DLQ`).
+- **`PaymentProcessorTests` (16 кейсов):** один счёт на пользователя, пополнение несуществующего счёта, лимит суммы и переполнение баланса, 6 кейсов poison-pill до Inbox, ветки `ACCOUNT_NOT_FOUND` и `INSUFFICIENT_FUNDS`, дубли по `MessageId` и `OrderId`, 20 параллельных дублей одного `OrderId`, повтор отклонённого заказа после пополнения.
+- **`CasConcurrencyTests` (4 кейса):** повтор после `CasConflict`, выброс `CasRetryLimitExceededException`, 30 параллельных пополнений и гонка из 10 списаний + 3 пополнений с `Task.Yield()`.
+- **`GatewayRoutingTests` (4 кейса):** сохранение статуса/JSON, проброс `Location` (`202 Accepted`), проброс `Retry-After` (`503`), структурированный `503` при недоступном сервисе.
 
 ### Postman-коллекция (32 сценария)
 Импортируйте `postman/VyshMarket.postman_collection.json` и запустите через **Collection Runner** (или `npx newman run postman/VyshMarket.postman_collection.json`):
-- шаг `01` создаёт уникальных пользователей через `{{$guid}}` и очищает переменные прошлых запусков — коллекцию можно запускать многократно подряд без сброса БД;
-- шаги `07`, `11`, `13` используют **polling** (до 30 повторов по 500 мс, пока статус `NEW`) вместо хрупкой фиксированной паузы;
-- проверяются все позитивные ветки (`201`, `409`, `202 + Location`, `FINISHED`, `INSUFFICIENT_FUNDS`, `ACCOUNT_NOT_FOUND`, точные суммы, `version = 2`, записи `TOP_UP`/`DEBIT`) и негативные кейсы (шаги `15–32`, включая `404` при пополнении несуществующего счёта и `400` при переполнении `NUMERIC(18, 2)`).
+- шаг `01` создаёт уникальных пользователей через `{{$guid}}` и очищает переменные прошлых запусков — коллекцию можно гонять подряд без сброса БД;
+- шаги `07`, `11`, `13` используют polling (до 30 повторов по 500 мс, пока заказ в статусе `NEW`);
+- проверяются все основные ветки (`201`, `409`, `202 + Location`, `FINISHED`, `INSUFFICIENT_FUNDS`, `ACCOUNT_NOT_FOUND`, точные суммы, `version = 2`, `TOP_UP`/`DEBIT`) и негативные кейсы (шаги `15–32`, включая `404` при пополнении несуществующего счёта и `400` при переполнении `NUMERIC(18, 2)`).
 
-### Воспроизводимый прогон через `curl` (bash / macOS / Linux / Git Bash)
+### Быстрый прогон через `curl` (bash / macOS / Linux / Git Bash)
 
 ```bash
 USER_ID="student-$(date +%s)"
@@ -276,25 +255,24 @@ curl "http://localhost:8080/api/orders?userId=$USER_ID"
 curl "http://localhost:8080/api/payments/accounts/$USER_ID/balance"
 ```
 
-> **Примечание для Windows PowerShell:** в PowerShell `curl` — алиас `Invoke-WebRequest`; используйте `curl.exe` или коллекцию Postman / Swagger UI (`http://localhost:8080/swagger`).
+> В Windows PowerShell `curl` — алиас `Invoke-WebRequest`, поэтому удобнее использовать `curl.exe`, Swagger (`http://localhost:8080/swagger`) или Postman.
 
-### Живые сценарии отказоустойчивости в Docker
+### Живые проверки отказоустойчивости в Docker
 
-**Сценарий 1 — остановка `payments-service`:**
-1. Создайте счёт с балансом `1000`, затем остановите сервис оплат: `docker compose stop payments-service`.
+**Остановка `payments-service`:**
+1. Создайте счёт с балансом `1000` и остановите сервис оплат: `docker compose stop payments-service`.
 2. Создайте заказ (`POST /api/orders`) — вернётся `202 Accepted` (`NEW`).
-3. Проверьте очередь: `docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers` — в `orders.payment-requested` висит 1 сообщение.
-4. Запустите сервис: `docker compose start payments-service` → через 1–2 с заказ станет `FINISHED`, а баланс спишется ровно один раз.
+3. Проверьте очередь: `docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers` — в `orders.payment-requested` будет висеть 1 сообщение.
+4. Запустите сервис: `docker compose start payments-service` — через пару секунд заказ станет `FINISHED`, а баланс уменьшится ровно на сумму заказа.
 
-**Сценарий 2 — остановка `rabbitmq` (демонстрация Transactional Outbox):**
+**Остановка `rabbitmq` (проверка Transactional Outbox):**
 1. Остановите брокер: `docker compose stop rabbitmq`.
-2. Создайте заказ (`POST /api/orders`) — вернётся `202 Accepted` (`NEW`), а в `orders_db.outbox_messages` появится запись с `published_at_utc IS NULL` и растущим `attempts`.
-3. Запустите брокер: `docker compose start rabbitmq` → Outbox-воркер автоматически дошлёт сообщение, и заказ перейдёт в `FINISHED`.
+2. Создайте заказ (`POST /api/orders`) — вернётся `202 Accepted` (`NEW`), а в `orders_db.outbox_messages` запись останется с `published_at_utc IS NULL`.
+3. Запустите брокер: `docker compose start rabbitmq` — Outbox-воркер сам дошлёт сообщение, и заказ перейдёт в `FINISHED`.
 
-### Проверка инвариантов напрямую в PostgreSQL
+### Проверка инвариантов в PostgreSQL
 
 ```bash
-# Подключение к payments_db:
 docker compose exec payments-db psql -U payments -d payments_db
 ```
 
@@ -309,7 +287,7 @@ WHERE type = 'DEBIT'
 GROUP BY order_id
 HAVING COUNT(*) > 1;
 
--- 3. Баланс каждого счёта совпадает с журналом операций (ожидается 0 rows)
+-- 3. Баланс счёта совпадает с журналом операций (ожидается 0 rows)
 SELECT a.user_id, a.balance,
        COALESCE(SUM(CASE WHEN t.type = 'TOP_UP' THEN t.amount WHEN t.type = 'DEBIT' THEN -t.amount ELSE 0 END), 0) AS calc
 FROM accounts a
@@ -320,12 +298,11 @@ HAVING a.balance <> COALESCE(SUM(CASE WHEN t.type = 'TOP_UP' THEN t.amount WHEN 
 
 ---
 
-## 7. Границы гарантий и инженерные решения
+## 7. Ограничения и инженерные решения
 
-- **Модель предметной области:** проект реализует учебную модель интернет-магазина без склада, корзины и аутентификации — `user_id` передаётся клиентом самостоятельно по условию задания.
-- **Eventual consistency:** сразу после `POST /api/orders` заказ возвращается в статусе `NEW`; итоговый статус `FINISHED` или `CANCELLED` устанавливается асинхронно.
-- **Условия гарантий:** повторная доставка опирается на восстановление временно недоступных компонентов и сохранность томов PostgreSQL и RabbitMQ; повреждённые и противоречивые сообщения изолируются в `*.dlq` и требуют отдельного разбора.
-- **Повторный HTTP `POST /api/orders`:** каждый HTTP-запрос создаёт новый заказ с новым `OrderId` (механизм HTTP `Idempotency-Key` не входит в заявленные гарантии; идемпотентность реализована на уровне повторной доставки событий по заказу).
-- **Почему `/health` в `OrdersService` проверяет только PostgreSQL:** при кратковременном рестарте RabbitMQ сервис заказов должен оставаться доступным и продолжать принимать заказы в свой Outbox.
-- **Почему прямой `Npgsql` вместо EF Core:** для Outbox, Inbox и CAS нужен явный контроль SQL (`FOR UPDATE SKIP LOCKED`, `ON CONFLICT DO NOTHING`, `WHERE version = @expectedVersion AND balance >= @amount`) и границ транзакций.
-- **Потокобезопасность `RabbitMQ.Client`:** `IModel` не потокобезопасен, поэтому `BasicAck`/`BasicNack` в консьюмерах и весь цикл `Publish` + `BasicReturn` + `WaitForConfirmsOrDie` в издателях защищены через `lock`.
+- **Учебная модель:** склад, корзина и аутентификация не внедрялись — по условию ТЗ `user_id` передаётся клиентом самостоятельно.
+- **Eventual consistency:** сразу после `POST /api/orders` заказ возвращается в статусе `NEW`, итоговый статус выставляется асинхронно.
+- **Границы гарантий:** повторная доставка опирается на восстановление временно недоступных компонентов и сохранность томов PostgreSQL/RabbitMQ; битые и противоречивые сообщения изолируются в `*.dlq`. Повторный HTTP-запрос `POST /api/orders` создаёт новый заказ (HTTP `Idempotency-Key` вне рамок задания; идемпотентность сделана для повторной доставки событий по заказу).
+- **Почему `/health` в `OrdersService` проверяет только PostgreSQL:** при кратковременном рестарте RabbitMQ сервис заказов должен оставаться рабочим и принимать заказы в свой Outbox.
+- **Почему прямой `Npgsql` вместо EF Core:** для Outbox, Inbox и CAS важен точный SQL (`FOR UPDATE SKIP LOCKED`, `ON CONFLICT DO NOTHING`, `WHERE version = @expectedVersion AND balance >= @amount`) и явный контроль транзакций.
+- **Потокобезопасность `RabbitMQ.Client`:** `IModel` не потокобезопасен, поэтому `BasicAck`/`BasicNack` в консьюмерах и цикл публикации (`BasicPublish` + `BasicReturn` + `WaitForConfirmsOrDie`) в издателях обернуты в `lock`.
