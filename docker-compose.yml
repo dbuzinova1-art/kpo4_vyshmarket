@@ -1,0 +1,138 @@
+services:
+  orders-db:
+    image: postgres:16-alpine
+    container_name: vyshmarket-orders-db
+    environment:
+      POSTGRES_DB: orders_db
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders_pass
+    volumes:
+      - orders_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders -d orders_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - vyshmarket-net
+
+  payments-db:
+    image: postgres:16-alpine
+    container_name: vyshmarket-payments-db
+    environment:
+      POSTGRES_DB: payments_db
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments_pass
+    volumes:
+      - payments_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - vyshmarket-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: vyshmarket-rabbitmq
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: vyshmarket
+      RABBITMQ_DEFAULT_PASS: vyshmarket_pass
+      RABBITMQ_NODENAME: rabbit@rabbitmq
+    ports:
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks:
+      - vyshmarket-net
+
+  orders-service:
+    build:
+      context: .
+      dockerfile: src/VyshMarket.OrdersService/Dockerfile
+    container_name: vyshmarket-orders-service
+    environment:
+      ConnectionStrings__OrdersDb: "Host=orders-db;Port=5432;Database=orders_db;Username=orders;Password=orders_pass"
+      RabbitMq__Host: "rabbitmq"
+      RabbitMq__Port: "5672"
+      RabbitMq__UserName: "vyshmarket"
+      RabbitMq__Password: "vyshmarket_pass"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - vyshmarket-net
+
+  payments-service:
+    build:
+      context: .
+      dockerfile: src/VyshMarket.PaymentsService/Dockerfile
+    container_name: vyshmarket-payments-service
+    environment:
+      ConnectionStrings__PaymentsDb: "Host=payments-db;Port=5432;Database=payments_db;Username=payments;Password=payments_pass"
+      RabbitMq__Host: "rabbitmq"
+      RabbitMq__Port: "5672"
+      RabbitMq__UserName: "vyshmarket"
+      RabbitMq__Password: "vyshmarket_pass"
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8082/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - vyshmarket-net
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: src/VyshMarket.ApiGateway/Dockerfile
+    container_name: vyshmarket-api-gateway
+    environment:
+      DownstreamServices__OrdersUrl: "http://orders-service:8081"
+      DownstreamServices__PaymentsUrl: "http://payments-service:8082"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      orders-service:
+        condition: service_healthy
+      payments-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/health/live || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - vyshmarket-net
+
+volumes:
+  orders_db_data:
+  payments_db_data:
+  rabbitmq_data:
+
+networks:
+  vyshmarket-net:
+    driver: bridge

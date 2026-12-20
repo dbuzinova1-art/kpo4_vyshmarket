@@ -1,0 +1,45 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VyshMarket.Shared", "src\VyshMarket.Shared\VyshMarket.Shared.csproj", "{11A6B210-3C7E-4D9A-8E11-5B9011000001}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VyshMarket.OrdersService", "src\VyshMarket.OrdersService\VyshMarket.OrdersService.csproj", "{11A6B210-3C7E-4D9A-8E11-5B9011000002}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VyshMarket.PaymentsService", "src\VyshMarket.PaymentsService\VyshMarket.PaymentsService.csproj", "{11A6B210-3C7E-4D9A-8E11-5B9011000003}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VyshMarket.ApiGateway", "src\VyshMarket.ApiGateway\VyshMarket.ApiGateway.csproj", "{11A6B210-3C7E-4D9A-8E11-5B9011000004}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VyshMarket.Tests", "tests\VyshMarket.Tests\VyshMarket.Tests.csproj", "{11A6B210-3C7E-4D9A-8E11-5B9011000005}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{11A6B210-3C7E-4D9A-8E11-5B9011000001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000002}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000002}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000002}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000002}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000003}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000003}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000003}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000003}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000004}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000004}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000004}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000004}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000005}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000005}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000005}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11A6B210-3C7E-4D9A-8E11-5B9011000005}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal
