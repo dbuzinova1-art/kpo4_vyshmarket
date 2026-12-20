@@ -64,8 +64,6 @@ services:
       RabbitMq__Port: "5672"
       RabbitMq__UserName: "vyshmarket"
       RabbitMq__Password: "vyshmarket_pass"
-    ports:
-      - "127.0.0.1:8081:8081"
     depends_on:
       orders-db:
         condition: service_healthy
@@ -90,8 +88,6 @@ services:
       RabbitMq__Port: "5672"
       RabbitMq__UserName: "vyshmarket"
       RabbitMq__Password: "vyshmarket_pass"
-    ports:
-      - "127.0.0.1:8082:8082"
     depends_on:
       payments-db:
         condition: service_healthy
