@@ -53,12 +53,14 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "const suffix = pm.variables.replaceIn('{{$guid}}');",
               "pm.collectionVariables.set('userId', 'student-' + suffix);",
               "pm.collectionVariables.set('ghostUserId', 'ghost-' + suffix);",
               "['lastOrderId', 'failedOrderId', 'noAccountOrderId', 'poll7', 'poll11', 'poll13'].forEach(function (k) {",
               "    pm.collectionVariables.unset(k);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         },
@@ -67,13 +69,15 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Gateway и оба сервиса здоровы (200)', () => pm.response.to.have.status(200));",
               "const body = pm.response.json();",
               "pm.test('Статус Healthy', () => pm.expect(body.status).to.eql('Healthy'));",
               "pm.test('Orders и Payments здоровы', () => {",
               "    pm.expect(body.downstream.ordersService).to.eql('Healthy');",
               "    pm.expect(body.downstream.paymentsService).to.eql('Healthy');",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -111,13 +115,15 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Счёт создан (201)', () => pm.response.to.have.status(201));",
               "pm.test('Проброшен заголовок Location', () => pm.expect(pm.response.headers.get('Location')).to.include('/api/payments/accounts/'));",
               "const data = pm.response.json();",
               "pm.test('Начальный баланс равен 0 и версия CAS равна 0', () => {",
               "    pm.expect(data.balance).to.eql(0);",
               "    pm.expect(data.version).to.eql(0);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -155,8 +161,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Нельзя завести второй счёт (409)', () => pm.response.to.have.status(409));",
-              "pm.test('Код ошибки ACCOUNT_ALREADY_EXISTS', () => pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_ALREADY_EXISTS'));"
+              "pm.test('Код ошибки ACCOUNT_ALREADY_EXISTS', () => pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_ALREADY_EXISTS'));",
+              "})();"
             ]
           }
         }
@@ -196,12 +204,14 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Счёт пополнен (200)', () => pm.response.to.have.status(200));",
               "const data = pm.response.json();",
               "pm.test('Баланс 300, версия CAS равна 1', () => {",
               "    pm.expect(data.balance).to.eql(300);",
               "    pm.expect(data.version).to.eql(1);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -232,8 +242,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Баланс получен (200)', () => pm.response.to.have.status(200));",
-              "pm.test('Баланс равен 300', () => pm.expect(pm.response.json().balance).to.eql(300));"
+              "pm.test('Баланс равен 300', () => pm.expect(pm.response.json().balance).to.eql(300));",
+              "})();"
             ]
           }
         }
@@ -270,6 +282,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Заказ принят на асинхронную оплату (202)', () => pm.response.to.have.status(202));",
               "const data = pm.response.json();",
               "pm.collectionVariables.set('lastOrderId', data.id);",
@@ -278,7 +291,8 @@
               "pm.test('Сразу после создания статус NEW и сумма 250', () => {",
               "    pm.expect(data.status).to.eql('NEW');",
               "    pm.expect(data.amount).to.eql(250);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -313,6 +327,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', function () {",
               "    pm.response.to.have.status(200);",
               "});",
@@ -340,7 +355,8 @@
               "        pm.expect(order.failureReason).to.eql(null);",
               "        pm.expect(order.amount).to.eql(250);",
               "    });",
-              "}"
+              "}",
+              "})();"
             ]
           }
         }
@@ -371,12 +387,14 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "const data = pm.response.json();",
               "pm.test('Остаток 50 и версия CAS равна 2', () => {",
               "    pm.expect(data.balance).to.eql(50);",
               "    pm.expect(data.version).to.eql(2);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -407,6 +425,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "const txs = pm.response.json();",
               "pm.test('В журнале ровно 2 операции', () => pm.expect(txs.length).to.eql(2));",
@@ -422,7 +441,8 @@
               "    pm.expect(debit.amount).to.eql(250);",
               "    pm.expect(debit.orderId).to.eql(pm.collectionVariables.get('lastOrderId'));",
               "    pm.expect(debit.balanceAfter).to.eql(50);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -459,11 +479,13 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Заказ создан (202)', () => pm.response.to.have.status(202));",
               "const data = pm.response.json();",
               "pm.collectionVariables.set('failedOrderId', data.id);",
               "pm.collectionVariables.unset('poll11');",
-              "pm.test('Начальный статус NEW', () => pm.expect(data.status).to.eql('NEW'));"
+              "pm.test('Начальный статус NEW', () => pm.expect(data.status).to.eql('NEW'));",
+              "})();"
             ]
           }
         }
@@ -498,6 +520,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', function () {",
               "    pm.response.to.have.status(200);",
               "});",
@@ -525,7 +548,8 @@
               "        pm.expect(order.failureReason).to.eql('INSUFFICIENT_FUNDS');",
               "        pm.expect(order.amount).to.eql(120);",
               "    });",
-              "}"
+              "}",
+              "})();"
             ]
           }
         }
@@ -562,11 +586,13 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('Заказ создан (202)', () => pm.response.to.have.status(202));",
               "const data = pm.response.json();",
               "pm.collectionVariables.set('noAccountOrderId', data.id);",
               "pm.collectionVariables.unset('poll13');",
-              "pm.test('Начальный статус NEW', () => pm.expect(data.status).to.eql('NEW'));"
+              "pm.test('Начальный статус NEW', () => pm.expect(data.status).to.eql('NEW'));",
+              "})();"
             ]
           }
         }
@@ -601,6 +627,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', function () {",
               "    pm.response.to.have.status(200);",
               "});",
@@ -628,7 +655,8 @@
               "        pm.expect(order.failureReason).to.eql('ACCOUNT_NOT_FOUND');",
               "        pm.expect(order.amount).to.eql(90);",
               "    });",
-              "}"
+              "}",
+              "})();"
             ]
           }
         }
@@ -662,6 +690,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "const orders = pm.response.json();",
               "pm.test('Ровно 2 заказа у основного пользователя', () => pm.expect(orders.length).to.eql(2));",
@@ -673,7 +702,8 @@
               "    pm.expect(failed.status).to.eql('CANCELLED');",
               "    pm.expect(failed.failureReason).to.eql('INSUFFICIENT_FUNDS');",
               "    pm.expect(failed.amount).to.eql(120);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -713,8 +743,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 404 (без 500 от NpgsqlDataReader)', () => pm.response.to.have.status(404));",
-              "pm.test('Код ошибки ACCOUNT_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_NOT_FOUND'));"
+              "pm.test('Код ошибки ACCOUNT_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_NOT_FOUND'));",
+              "})();"
             ]
           }
         }
@@ -745,8 +777,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
-              "pm.test('Код ошибки ACCOUNT_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_NOT_FOUND'));"
+              "pm.test('Код ошибки ACCOUNT_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_NOT_FOUND'));",
+              "})();"
             ]
           }
         }
@@ -786,8 +820,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -827,8 +863,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -868,8 +906,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -907,8 +947,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -945,8 +987,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -983,8 +1027,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -1021,8 +1067,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -1059,8 +1107,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -1088,8 +1138,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -1124,8 +1176,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
-              "pm.test('Код ошибки ORDER_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ORDER_NOT_FOUND'));"
+              "pm.test('Код ошибки ORDER_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ORDER_NOT_FOUND'));",
+              "})();"
             ]
           }
         }
@@ -1160,8 +1214,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
-              "pm.test('Код ошибки ORDER_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ORDER_NOT_FOUND'));"
+              "pm.test('Код ошибки ORDER_NOT_FOUND', () => pm.expect(pm.response.json().errorCode).to.eql('ORDER_NOT_FOUND'));",
+              "})();"
             ]
           }
         }
@@ -1192,12 +1248,14 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "const data = pm.response.json();",
               "pm.test('Баланс не изменился после отказов и негативных запросов (50, version=2)', () => {",
               "    pm.expect(data.balance).to.eql(50);",
               "    pm.expect(data.version).to.eql(2);",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -1228,6 +1286,7 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
               "const txs = pm.response.json();",
               "const debits = txs.filter(t => t.type === 'DEBIT');",
@@ -1235,7 +1294,8 @@
               "    pm.expect(txs.length).to.eql(2);",
               "    pm.expect(debits.length).to.eql(1);",
               "    pm.expect(debits[0].orderId).to.eql(pm.collectionVariables.get('lastOrderId'));",
-              "});"
+              "});",
+              "})();"
             ]
           }
         }
@@ -1263,8 +1323,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
-              "pm.test('Статус Alive', () => pm.expect(pm.response.json().status).to.eql('Alive'));"
+              "pm.test('Статус Alive', () => pm.expect(pm.response.json().status).to.eql('Alive'));",
+              "})();"
             ]
           }
         }
@@ -1301,8 +1363,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400 (а не 500 от PostgreSQL)', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
@@ -1342,8 +1406,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
+              "(function () {",
               "pm.test('HTTP 400 (а не 500 от PostgreSQL)', () => pm.response.to.have.status(400));",
-              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));"
+              "pm.test('Код ошибки VALIDATION_ERROR', () => pm.expect(pm.response.json().errorCode).to.eql('VALIDATION_ERROR'));",
+              "})();"
             ]
           }
         }
